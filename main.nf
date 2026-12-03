@@ -12,6 +12,8 @@ process FETCH_RESOURCES {
     container params.container
     cpus 1; memory '2 GB'; time '3h'
     storeDir "${params.store}/resources_v1"
+    input:
+    path s3_files, stageAs: 's3in/*'   // GENCODE v41 GTF, ENCFF356LFX, hg38.chrom.sizes (EBI is unreachable from Batch)
     output:
     path 'resources', emit: dir
     script:
@@ -24,9 +26,7 @@ process FETCH_RESOURCES {
     get cpgIslandExt_hg38.txt.gz   ${params.ucsc}/goldenPath/hg38/database/cpgIslandExt.txt.gz
     get rmsk_hg38.txt.gz           ${params.ucsc}/goldenPath/hg38/database/rmsk.txt.gz
     get simpleRepeat_hg38.txt.gz   ${params.ucsc}/goldenPath/hg38/database/simpleRepeat.txt.gz
-    get hg38.chrom.sizes           ${params.ucsc}/goldenPath/hg38/bigZips/hg38.chrom.sizes
-    get gencode.v41.annotation.gtf.gz https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_41/gencode.v41.annotation.gtf.gz
-    get ENCFF356LFX.bed.gz         https://www.encodeproject.org/files/ENCFF356LFX/@@download/ENCFF356LFX.bed.gz
+    cp -L ../s3in/* .
     get fragile_sites.38.csv       https://raw.githubusercontent.com/hartwigmedical/hmftools/9841857324e6b821536ec5dbe812c62f8909ed5e/linx/src/main/resources/sites/fragile_sites.38.csv
     # sizes recorded in the October run's resource manifest
     test \$(stat -c%s umap_k100_hg38.bw) -eq 864604710
@@ -163,7 +163,8 @@ process COMBINE {
 workflow {
     def B = params.sv_dir
     chain = file("${params.resources}/hg19ToHg38.over.chain.gz", checkIfExists: true)
-    FETCH_RESOURCES()
+    FETCH_RESOURCES(['gencode.v41.annotation.gtf.gz', 'ENCFF356LFX.bed.gz', 'hg38.chrom.sizes'].collect { f ->
+        file("${params.annot_s3}/${f}", checkIfExists: true) })
     INSTALL_FISHHOOK()
     PREP_RT(chain)
     PREP_EVENTS(file(params.sv_manifest, checkIfExists: true), file("${B}/esvee_vcfs.tar", checkIfExists: true),
