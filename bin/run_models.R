@@ -33,7 +33,8 @@ keep <- switch(set_name,
   pcawg   = quote(format == "pcawg"),
   stop("unknown set ", set_name))
 events[, junction := .I - 1L]          # prep_windows numbers junctions 0..n-1 in file order
-ends <- ends[eval(keep)]; events <- events[eval(keep)]
+sel_e <- ends[, eval(keep)]; sel_v <- events[, eval(keep)]
+ends <- ends[sel_e]; events <- events[sel_v]
 stopifnot(all(ends$junction %in% events$junction))
 n_donors <- uniqueN(events$donor)
 cat("SET", set_name, "donors", n_donors, "junctions", nrow(events), "\n")

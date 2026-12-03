@@ -9,6 +9,7 @@
 #   neither_stratum    : P >= 0.05 in both
 # Args: primary_set q_cut dir_set1 [dir_set2 ...]   (each dir holds a set's results/)
 suppressPackageStartupMessages({ library(data.table); library(GenomicRanges) })
+rf <- function(p) if (file.exists(p) && file.size(p) > 0) fread(p) else data.table()
 a <- commandArgs(TRUE); primary <- a[1]; q_cut <- as.numeric(a[2]); dirs <- a[-(1:2)]
 sets <- sub("^results_", "", basename(dirs)); names(dirs) <- sets
 stopifnot(primary %in% sets)
@@ -38,17 +39,17 @@ annot <- function(reg, by_family) {
   }
   reg
 }
-fam <- annot(fread(file.path(dirs[[primary]], "regions_by_family.tsv")), TRUE)
+fam <- annot(rf(file.path(dirs[[primary]], "regions_by_family.tsv")), TRUE)
 uni_path <- file.path(dirs[[primary]], "regions_union.tsv")
-uni <- if (file.exists(uni_path)) annot(fread(uni_path), FALSE) else data.table()
+uni <- annot(rf(uni_path), FALSE)
 fwrite(fam, "primary_regions_by_family_concordance.tsv", sep = "\t")
 fwrite(uni, "primary_regions_union_concordance.tsv", sep = "\t")
 summ <- rbindlist(lapply(dirs, function(d) fread(file.path(d, "model_summary.tsv"))))
 fwrite(summ, "model_summary_all_sets.tsv", sep = "\t")
 cnt <- rbindlist(lapply(sets, function(s) {
-  u <- file.path(dirs[[s]], "regions_union.tsv"); f <- fread(file.path(dirs[[s]], "regions_by_family.tsv"))
+  u <- file.path(dirs[[s]], "regions_union.tsv"); f <- rf(file.path(dirs[[s]], "regions_by_family.tsv"))
   data.table(set = s, sig_window_tests = sum(summ[set == s & mode == "donor_capped"]$sig_windows),
-             family_regions = nrow(f), union_regions = if (file.exists(u)) nrow(fread(u)) else 0L)
+             family_regions = nrow(f), union_regions = nrow(rf(u)))
 }))
 fwrite(cnt, "set_counts.tsv", sep = "\t")
 print(cnt)

@@ -14,7 +14,11 @@ chroms = ['chr' + str(i) for i in range(1, 23)] + ['chrX']
 bws = [pyBigWig.open(f) for f in files]
 rows = []
 for c in chroms:
-    size = min(bw.chroms(c) for bw in bws)
+    lens = [bw.chroms(c) for bw in bws]
+    if any(x is None for x in lens):
+        print(c, 'missing in some tracks; skipped', flush=True)
+        continue
+    size = min(lens)
     n = size // BIN
     mats = []
     for bw in bws:

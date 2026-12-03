@@ -101,7 +101,8 @@ system(paste("gzip -dc", shQuote(a[5]), ">", shQuote(chain_txt)))
 chain <- import.chain(chain_txt)
 lift <- function(chr, pos) {
   ok <- chr %in% chroms & !is.na(pos) & pos >= 1L
-  out <- data.table(chr = NA_character_, pos = NA_integer_)[rep(1L, length(chr))]
+  n <- length(chr)
+  out <- data.table(chr = rep(NA_character_, n), pos = rep(NA_integer_, n))
   lo <- liftOver(GRanges(chr[ok], IRanges(pos[ok], width = 1L)), chain)
   one <- lengths(lo) == 1L
   lu <- unlist(lo[one])
