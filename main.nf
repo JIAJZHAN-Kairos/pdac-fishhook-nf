@@ -18,7 +18,7 @@ process FETCH_RESOURCES {
     """
     set -euo pipefail
     mkdir -p resources && cd resources
-    get() { wget -q -O "\$1" "\$2"; test -s "\$1"; }
+    get() { for n in 1 2 3 4 5; do wget -q --tries=3 --timeout=120 -c -O "\$1" "\$2" && break; echo "retry \$n \$1" >&2; sleep 30; done; test -s "\$1"; }
     get umap_k100_hg38.bw          ${params.ucsc}/gbdb/hg38/hoffmanMappability/k100.Umap.MultiTrackMappability.bw
     get gc5Base_hg38.bw            ${params.ucsc}/gbdb/hg38/bbi/gc5BaseBw/gc5Base.bw
     get cpgIslandExt_hg38.txt.gz   ${params.ucsc}/goldenPath/hg38/database/cpgIslandExt.txt.gz
