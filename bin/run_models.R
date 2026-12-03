@@ -27,10 +27,10 @@ l1 <- fread(a[6]); fragile <- fread(a[7]); drivers <- readLines(a[8])
 setnames(l1, c("chrom", "start", "end", "type")); setnames(fragile, 1:3, c("chrom", "start", "end"))
 
 keep <- switch(set_name,
-  primary501 = quote(set == "primary"),
-  all613     = quote(rep(TRUE, .N)),
-  esvee324   = quote(format == "esvee"),
-  pcawg177   = quote(format == "pcawg"),
+  primary = quote(set == "primary"),
+  all     = quote(rep(TRUE, .N)),
+  esvee   = quote(format == "esvee"),
+  pcawg   = quote(format == "pcawg"),
   stop("unknown set ", set_name))
 events[, junction := .I - 1L]          # prep_windows numbers junctions 0..n-1 in file order
 ends <- ends[eval(keep)]; events <- events[eval(keep)]

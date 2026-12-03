@@ -17,8 +17,11 @@ a <- commandArgs(TRUE)
 chroms <- paste0("chr", c(1:22, "X", "Y"))
 nchr <- function(x) { x <- sub("^chr", "", as.character(x)); x[x == "23"] <- "X"; x[x == "24"] <- "Y"; paste0("chr", x) }
 man <- fread(a[1])
-stopifnot(!anyDuplicated(man$donor), all(man$format %in% c("esvee", "pcawg", "icgc")),
-          all(man$set %in% c("primary", "sensitivity")))
+stopifnot(all(man$format %in% c("esvee", "pcawg", "icgc")), all(man$set %in% c("primary", "sensitivity")))
+# a donor may have several tumour files (2 PCAWG donors have two aliquots): their calls are pooled
+# (union, exact duplicate junctions dropped), as in the SNV input
+dmap <- unique(man[, .(donor, source, set, format)])
+stopifnot(!anyDuplicated(dmap$donor))
 audit <- list()
 info_field <- function(info, key) {
   m <- regmatches(info, regexec(paste0("(^|;)", key, "=([^;]+)"), info))
@@ -119,19 +122,19 @@ ev <- ev[chr1 %in% chroms & chr2 %in% chroms]
 ev[chr1 != chr2, svtype := "TRA"]
 ev[chr1 == chr2 & svtype == "TRA", svtype := "UNK"]
 ev <- unique(ev, by = c("donor", "chr1", "pos1", "chr2", "pos2"))
-ev <- merge(ev, man[, .(donor, source, set, format)], by = "donor")
+ev <- merge(ev, dmap, by = "donor")
 setcolorder(ev, c("donor", "source", "set", "format", "sv_id", "svtype", "chr1", "pos1", "chr2", "pos2"))
 ev[, build := NULL]
 fwrite(ev, "events_hg38.tsv.gz", sep = "\t")
 fwrite(rbindlist(audit), "esvee_record_audit.tsv", sep = "\t")
-S <- data.table(item = c("manifest_donors", "esvee_junctions", "pcawg_junctions", "icgc_junctions",
+S <- data.table(item = c("manifest_rows", "manifest_donors", "esvee_junctions", "pcawg_junctions", "icgc_junctions",
                          "grch37_junctions", "grch37_both_ends_lifted", "junctions_before_canonical_filter",
                          "junctions_final", "donors_with_junctions"),
-                value = c(nrow(man), nrow(ev_es), nrow(ev_pc), nrow(ev_ic), n_h19, nrow(h19), n_before,
+                value = c(nrow(man), nrow(dmap), nrow(ev_es), nrow(ev_pc), nrow(ev_ic), n_h19, nrow(h19), n_before,
                           nrow(ev), uniqueN(ev$donor)))
 fwrite(S, "events_summary.tsv", sep = "\t")
 fwrite(ev[, .N, by = .(source, format, svtype)][order(source, svtype)], "events_by_source_type.tsv", sep = "\t")
-dz <- merge(man[, .(donor, source, format)], ev[, .(junctions = .N), by = donor], by = "donor", all.x = TRUE)
+dz <- merge(dmap[, .(donor, source, format)], ev[, .(junctions = .N), by = donor], by = "donor", all.x = TRUE)
 dz[is.na(junctions), junctions := 0L]
 fwrite(dz[order(-junctions)], "events_per_donor.tsv", sep = "\t")
 print(S); print(dz[, .(donors = .N, zero = sum(junctions == 0), median = as.numeric(median(junctions)),

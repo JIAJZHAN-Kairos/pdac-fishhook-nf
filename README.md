@@ -30,5 +30,5 @@ bedpe tgz, ICGC release 28 structural_somatic_mutation files), `--resources` (hg
 `line_elements.38.csv`, a driver gene list). Public annotation tracks are downloaded and cached in `--store`.
 
 ## Donor sets (`--sets`)
-`primary501` (manifest set = primary), `all613` (all donors), `esvee324`, `pcawg177` (single-caller strata);
+`primary` (manifest set = primary), `all` (all donors), `esvee`, `pcawg` (single-caller strata);
 `COMBINE` reports for each primary region whether it is also found in each other set.

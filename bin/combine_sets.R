@@ -2,7 +2,7 @@
 # Cross-set concordance for the primary set's regions. For each primary region (family-level and union)
 # and each other set: does the region contain a significant window (joint q < q_cut) in that set
 # (same family for family-level regions; any family for union regions), and the smallest P there.
-# Source-consistency label (from the two single-caller strata esvee324 / pcawg177):
+# Source-consistency label (from the two single-caller strata esvee / pcawg):
 #   both_strata_q      : significant in both strata
 #   both_strata_p05    : nominal P < 0.05 in both, significant in at most one
 #   esvee_only / pcawg_only : nominal P < 0.05 only in that stratum
@@ -29,10 +29,10 @@ annot <- function(reg, by_family) {
     reg[[paste0(s, "_min_p")]] <- mp; reg[[paste0(s, "_min_q")]] <- mq
     reg[[paste0(s, "_sig")]] <- !is.na(mq) & mq < q_cut
   }
-  if (all(c("esvee324", "pcawg177") %in% sets)) {
-    e_q <- reg$esvee324_sig; p_q <- reg$pcawg177_sig
-    e_p <- !is.na(reg$esvee324_min_p) & reg$esvee324_min_p < 0.05
-    p_p <- !is.na(reg$pcawg177_min_p) & reg$pcawg177_min_p < 0.05
+  if (all(c("esvee", "pcawg") %in% sets)) {
+    e_q <- reg$esvee_sig; p_q <- reg$pcawg_sig
+    e_p <- !is.na(reg$esvee_min_p) & reg$esvee_min_p < 0.05
+    p_p <- !is.na(reg$pcawg_min_p) & reg$pcawg_min_p < 0.05
     reg[, source_consistency := fifelse(e_q & p_q, "both_strata_q", fifelse(e_p & p_p, "both_strata_p05",
                                  fifelse(e_p, "esvee_only", fifelse(p_p, "pcawg_only", "neither_stratum"))))]
   }
