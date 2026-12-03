@@ -11,7 +11,7 @@
 #           (UNK counts only toward ALL).
 # GRCh37 ends are lifted to hg38 one by one (exactly one hit); a junction is kept only if both ends lift
 # to canonical chromosomes. Exact duplicate junctions within a donor are dropped.
-# Args: manifest esvee_vcfs.tar pcawg.tgz icgc_dir hg19ToHg38.over.chain.gz
+# Args: manifest esvee_vcfs.tar pcawg.tgz icgc_dir hg19ToHg38.over.chain.gz recurrence_tol_bp recurrence_min_donors
 suppressPackageStartupMessages({ library(data.table); library(GenomicRanges); library(rtracklayer) })
 a <- commandArgs(TRUE)
 chroms <- paste0("chr", c(1:22, "X", "Y"))
@@ -126,13 +126,35 @@ ev <- unique(ev, by = c("donor", "chr1", "pos1", "chr2", "pos2"))
 ev <- merge(ev, dmap, by = "donor")
 setcolorder(ev, c("donor", "source", "set", "format", "sv_id", "svtype", "chr1", "pos1", "chr2", "pos2"))
 ev[, build := NULL]
+n_dedup <- nrow(ev)
+
+## cross-donor recurrent junctions: both ends within +/- tol bp of a junction in a different donor
+## (same chromosome pair, ends matched in canonical order). Somatic SVs essentially never recur at the
+## same base pair in unrelated tumours; these are germline polymorphisms / artefacts that escaped the
+## panel of normals. Flagged junctions are written to an audit file and removed (min_donors donors).
+tol <- as.integer(a[6]); min_donors <- as.integer(a[7])
+sw <- ev$chr1 > ev$chr2 | (ev$chr1 == ev$chr2 & ev$pos1 > ev$pos2)
+cj <- data.table(k = seq_len(nrow(ev)), donor = ev$donor, c1 = fifelse(sw, ev$chr2, ev$chr1), p1 = fifelse(sw, ev$pos2, ev$pos1),
+                 c2 = fifelse(sw, ev$chr1, ev$chr2), p2 = fifelse(sw, ev$pos1, ev$pos2))
+x <- cj[, .(k, donor, c1, s = p1 - tol, e = p1 + tol, c2, p2)]
+y <- cj[, .(k2 = k, donor2 = donor, c1, s = p1, e = p1, c2b = c2, p2b = p2)]
+setkey(x, c1, s, e)
+hit <- foverlaps(y, x, by.x = c("c1", "s", "e"), type = "within", nomatch = 0L)
+hit <- hit[c2 == c2b & abs(p2 - p2b) <= tol]
+rec <- hit[, .(rec_donors = uniqueN(donor2)), by = k]      # includes the junction's own donor
+ev[, rec_donors := 1L]; ev[rec$k, rec_donors := rec$rec_donors]
+flag <- ev[rec_donors >= min_donors]
+fwrite(flag, "events_recurrent_xdonor_removed.tsv.gz", sep = "\t")
+fwrite(flag[, .(junctions = .N, donors = uniqueN(donor)), by = .(source, format, svtype)][order(source, svtype)],
+       "events_recurrent_xdonor_by_source.tsv", sep = "\t")
+ev <- ev[rec_donors < min_donors][, rec_donors := NULL]
 fwrite(ev, "events_hg38.tsv.gz", sep = "\t")
 fwrite(rbindlist(audit), "esvee_record_audit.tsv", sep = "\t")
 S <- data.table(item = c("manifest_rows", "manifest_donors", "esvee_junctions", "pcawg_junctions", "icgc_junctions",
                          "grch37_junctions", "grch37_both_ends_lifted", "junctions_before_canonical_filter",
-                         "junctions_final", "donors_with_junctions"),
+                         "junctions_dedup", "recurrent_xdonor_removed", "junctions_final", "donors_with_junctions"),
                 value = c(nrow(man), nrow(dmap), nrow(ev_es), nrow(ev_pc), nrow(ev_ic), n_h19, nrow(h19), n_before,
-                          nrow(ev), uniqueN(ev$donor)))
+                          n_dedup, nrow(flag), nrow(ev), uniqueN(ev$donor)))
 fwrite(S, "events_summary.tsv", sep = "\t")
 fwrite(ev[, .N, by = .(source, format, svtype)][order(source, svtype)], "events_by_source_type.tsv", sep = "\t")
 dz <- merge(dmap[, .(donor, source, format)], ev[, .(junctions = .N), by = donor], by = "donor", all.x = TRUE)

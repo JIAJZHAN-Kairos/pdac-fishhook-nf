@@ -96,10 +96,10 @@ process PREP_EVENTS {
     path chain19to38
     output:
     path 'events_hg38.tsv.gz', emit: events
-    path '*.tsv'
+    path '*.tsv*'
     script:
     """
-    prep_events.R ${manifest} ${esvee_tar} ${pcawg_tgz} icgc ${chain19to38}
+    prep_events.R ${manifest} ${esvee_tar} ${pcawg_tgz} icgc ${chain19to38} ${params.recur_tol} ${params.recur_min_donors}
     """
 }
 

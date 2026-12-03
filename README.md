@@ -3,6 +3,10 @@
 Recurrent somatic SV breakpoint hotspots in pancreatic cancer whole genomes with
 [fishHook](https://github.com/mskilab-org/fishHook) (commit c9c8587), run on AWS Batch via Seqera.
 
+## Junction filter
+Junctions whose two ends both lie within 50 bp of a junction in a different donor (>= 2 donors) are
+removed as germline polymorphisms or artefacts (audit: `events/events_recurrent_xdonor_removed.tsv.gz`).
+
 ## Model
 - 50-kb windows with 1-kb overlap (49-kb tiles widened by 500 bp per side), chr1-22 + chrX.
 - Eligible bases: Umap k100 >= 0.9 minus the ENCODE blacklist ENCFF356LFX; windows with > 75 % eligible tested.
@@ -19,10 +23,12 @@ Recurrent somatic SV breakpoint hotspots in pancreatic cancer whole genomes with
 - Post-filters (annotations, nothing removed):
   - late replication: mean replication-timing z-score of the region's breakpoints < -0.5 -> fragile-like
     (constitutive RT = mean of 10 ENCODE/UW Repli-seq wavelet tracks, hg19 10-kb bins lifted to hg38);
-  - rearrangement dispersion RD = MAD(span) / median(span) of the junctions touching the region
-    (inter-chromosomal span = 1e9, only to the most frequent partner chromosome); RD < 0.07 -> fusion-like;
+  - rearrangement dispersion RD = MAD(partner end) / median(|partner - here|) on a linear genome axis
+    (PCAWG's span form for intra-chromosomal junctions; the literal 1e9 inter-chromosomal span gives RD = 0
+    for every all-translocation locus, so it is not used); RD < 0.07 -> fusion-like;
   - otherwise labelled deletion-like / duplication-like / mixed by SV-type composition;
-  - per-source binomial enrichment (analogue of PCAWG's tumour-type enrichment).
+  - per-source binomial enrichment (analogue of PCAWG's tumour-type enrichment) and a Fisher test of
+    carrier fractions between Esvee and PCAWG-consensus donors.
 
 ## Inputs
 `--sv_manifest` (donor, source, set, format, file, key), `--sv_dir` (Esvee VCF tar, PCAWG consensus SV

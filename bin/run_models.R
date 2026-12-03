@@ -8,9 +8,9 @@
 #   * regions: significant windows joined with their intervening sequence when < merge_gap (1 Mb) apart
 #   * post-filters per region (annotation, not removal):
 #       late replication  : mean RT z of the region's eligible breakpoints < rt_late (-0.5) -> fragile-like
-#       rearrangement dispersion (RD) = mad(span) / median(span), span = |pos2 - pos1|, 1e9 for
-#           inter-chromosomal junctions, inter-chromosomal junctions kept only to the most frequent
-#           partner chromosome; RD < rd_fusion (0.07) -> fusion-like
+#       rearrangement dispersion (RD) of partner ends on a linear genome axis (see region_stats);
+#           RD < rd_fusion (0.07) -> fusion-like
+#       caller-rate test: Fisher test of carrier fractions, Esvee vs PCAWG-consensus donors
 #       otherwise labelled by SV-type composition (deletion-like / duplication-like / mixed)
 #       source enrichment : one-sided binomial test per source (breakpoints in region vs set-wide share),
 #           the analogue of PCAWG's tumour-type enrichment
@@ -37,6 +37,7 @@ sel_e <- ends[, eval(keep)]; sel_v <- events[, eval(keep)]
 ends <- ends[sel_e]; events <- events[sel_v]
 stopifnot(all(ends$junction %in% events$junction))
 n_donors <- uniqueN(events$donor)
+n_fmt <- c(esvee = uniqueN(events[format == "esvee"]$donor), pcawg = uniqueN(events[format == "pcawg"]$donor))
 cat("SET", set_name, "donors", n_donors, "junctions", nrow(events), "\n")
 
 windows <- windows[include_model == 1]
@@ -138,17 +139,19 @@ region_stats <- function(rgr, ev_ends, ev_all_ends) {
   rbindlist(lapply(seq_along(rgr), function(i) {
     e <- ev_ends[subjectHits(ov)[queryHits(ov) == i]]
     j <- ev_by_j[J(unique(e$junction))]
-    # rearrangement dispersion
-    span <- fifelse(j$chr1 == j$chr2, abs(as.numeric(j$pos2) - j$pos1), 1e9)
-    inter <- j$chr1 != j$chr2
-    if (any(inter)) {
-      here <- as.character(seqnames(rgr)[i])
-      partner <- fifelse(j$chr1[inter] == here, j$chr2[inter], j$chr1[inter])
-      top <- names(sort(table(partner), decreasing = TRUE))[1]
-      drop <- which(inter)[partner != top]
-      if (length(drop)) span <- span[-drop]
-    }
-    rd_score <- if (length(span) >= 2 && median(span) > 0) mad(span) / median(span) else NA_real_
+    # rearrangement dispersion of the partner ends. PCAWG: MAD(span)/median(span) with span = 1e9 for
+    # inter-chromosomal junctions; taken literally that is 0 for any all-translocation locus, so here
+    # partner ends are placed on one linear axis (chromosome index * 1e9 + position) and
+    # RD = MAD(partner) / median(|partner - here|); for intra-chromosomal junctions this is the PCAWG span form.
+    here_end <- ifelse(j$chr1 == as.character(seqnames(rgr)[i]) & j$pos1 >= start(rgr)[i] & j$pos1 <= end(rgr)[i], 1L, 2L)
+    pc <- ifelse(here_end == 1L, j$chr2, j$chr1); pp <- ifelse(here_end == 1L, j$pos2, j$pos1)
+    hp <- ifelse(here_end == 1L, j$pos1, j$pos2)
+    lin <- function(ch, p) match(ch, paste0("chr", c(1:22, "X", "Y"))) * 1e9 + as.numeric(p)
+    pl <- lin(pc, pp); hl <- lin(as.character(seqnames(rgr)[i]), hp)
+    span <- abs(pl - hl)
+    rd_score <- if (length(pl) >= 2 && median(span) > 0) mad(pl) / median(span) else NA_real_
+    pbin <- paste(pc, pp %/% 1e6)
+    top1mb <- if (length(pbin)) max(table(pbin)) / length(pbin) else NA_real_
     rt <- mean(e$rt_z, na.rm = TRUE)
     st <- j[, .N, by = svtype]; frac <- function(t) { x <- st[svtype == t]$N; if (length(x)) x / nrow(j) else 0 }
     cls <- if (is.finite(rt) && rt < rt_late) "fragile_like_late_replication" else
@@ -162,14 +165,21 @@ region_stats <- function(rgr, ev_ends, ev_all_ends) {
       if (k == 0) 1 else pbinom(k - 1, nrow(e), r, lower.tail = FALSE)
     })
     dn <- e[, .(d = uniqueN(donor)), by = source]
+    fz <- e[, .(d = uniqueN(donor)), by = format]
+    ce <- fz[format == "esvee"]$d; ce <- if (length(ce)) ce else 0L
+    cp <- fz[format == "pcawg"]$d; cp <- if (length(cp)) cp else 0L
+    fisher_p <- if (n_fmt[["esvee"]] > 0 && n_fmt[["pcawg"]] > 0)
+      fisher.test(matrix(c(ce, n_fmt[["esvee"]] - ce, cp, n_fmt[["pcawg"]] - cp), 2))$p.value else NA_real_
     g <- genes[subjectHits(findOverlaps(rgr[i], gene_gr))]
     pc <- unique(g[gene_type == "protein_coding"]$gene_name)
     row <- data.table(donors = uniqueN(e$donor), eligible_breakpoints = nrow(e), junctions = nrow(j),
-      mean_rt_z = rt, rd_score = rd_score, n_span_rd = length(span),
+      mean_rt_z = rt, rd_score = rd_score, partner_top1Mb_frac = top1mb,
       frac_DEL = frac("DEL"), frac_DUP = frac("DUP"), frac_INV = frac("INV"), frac_TRA = frac("TRA"),
       region_class = cls, late_replication_flag = is.finite(rt) && rt < rt_late,
       L1_source_overlap = overlapsAny(rgr[i], l1_gr), HMF_fragile_overlap = overlapsAny(rgr[i], fr_gr),
       top_enriched_source = names(which.min(enr)), top_source_binom_p = min(enr),
+      carriers_esvee = ce, carriers_pcawg = cp, carrier_frac_esvee = ce / max(n_fmt[["esvee"]], 1),
+      carrier_frac_pcawg = cp / max(n_fmt[["pcawg"]], 1), caller_rate_fisher_p = fisher_p,
       genes = paste(unique(g$gene_name), collapse = ";"), protein_coding_genes = paste(pc, collapse = ";"),
       known_PDAC_drivers = paste(intersect(pc, drivers), collapse = ";"))
     for (s in src_levels) {
