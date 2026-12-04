@@ -31,7 +31,7 @@ put <- function(k, v) { val[[k]] <<- as.character(v); message(k, ": ", paste(v, 
 gz <- function(f) paste("gzip -dc", shQuote(f))
 
 ## ---- donors, junctions, SV burden ---------------------------------------------------------------------------
-man <- fread(arg("sv_manifest"))[set == "primary", .(donor, source)]
+man <- unique(fread(arg("sv_manifest"))[set == "primary", .(donor, source)])  # PT1090/PT1094: two PCAWG aliquots, pooled
 stopifnot(!anyDuplicated(man$donor))
 ev <- fread(cmd = gz(arg("events")))[set == "primary" & donor %in% man$donor]
 ev[, jid := .I]
