@@ -147,10 +147,10 @@ put("candidate_symbols_without_pcawg_cn", paste(setdiff(csym, x$symbol), collaps
 ## ---- RNA ------------------------------------------------------------------------------------------------------
 ss <- fread(arg("rna_sheet"))[patient %in% man$donor]
 stopifnot(!anyDuplicated(ss$patient))
-chdr <- names(fread(cmd = paste(gz(arg("counts")), "| head -1")))
-ss <- ss[col %in% chdr]
-cnt <- fread(cmd = gz(arg("counts")), select = c(chdr[1], ss$col))
-mat <- as.matrix(cnt[, -1, with = FALSE]); rownames(mat) <- cnt[[1]]
+cnt <- fread(cmd = gz(arg("counts")))
+setnames(cnt, 1, "symbol")
+ss <- ss[col %in% names(cnt)]
+mat <- as.matrix(cnt[, ss$col, with = FALSE]); rownames(mat) <- cnt$symbol
 stopifnot(!anyDuplicated(rownames(mat)))
 rm(cnt); invisible(gc())
 s <- merge(ss[, .(donor = patient, col, batch, tissue)], man, by = "donor")
