@@ -304,9 +304,9 @@ ct[, tier := fifelse(!rna_measured, "Not in RNA matrix",
                      "No adjusted RNA support"))))))]
 ct[, mechanism_flag := fifelse(region_class == "fragile_like_late_replication" | HMF_fragile_overlap %in% c(TRUE, "TRUE"),
                                "fragile-like: mechanism review", fifelse(L1_source_overlap, "L1 source region", ""))]
-tier_rank <- c("Supported SV-driver candidate", "Provisional known-gene candidate", "Exploratory (not a known cancer gene)",
+tier_levels <- c("Supported SV-driver candidate", "Provisional known-gene candidate", "Exploratory (not a known cancer gene)",
                "No adjusted RNA support", "RNA not testable (<5 exposed or <10 controls)", "Low expression (filtered)", "Not in RNA matrix")
-ct[, tier_rank := match(tier, tier_rank)]
+ct[, tier_rank := match(tier, tier_levels)]
 setorder(ct, tier_rank, rna_q, symbol, family)
 ct[, c("key", "key_l1") := NULL]
 out(ct, "gene_family_tests.tsv")
@@ -336,7 +336,7 @@ man2 <- merge(man, s[, .(donor, rna_col = col, rna_batch = batch, rna_tissue = t
               by = "donor", all.x = TRUE)
 man2[is.na(in_rna_model), in_rna_model := FALSE]
 out(man2, "sample_manifest.tsv")
-top <- best[tier %in% tier_rank[1:3]]
+top <- best[tier_rank <= 3]
 # expression values for the plotted genes: voom E from the main fit of each gene's best contrast
 expr_long <- rbindlist(lapply(seq_len(nrow(top)), function(i) {
   r <- top[i]; dn <- getd(exp_all, r$gene_id, r$family)
