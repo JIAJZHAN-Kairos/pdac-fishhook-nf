@@ -42,6 +42,20 @@ annot <- function(reg, by_family) {
 fam <- annot(rf(file.path(dirs[[primary]], "regions_by_family.tsv")), TRUE)
 uni_path <- file.path(dirs[[primary]], "regions_union.tsv")
 uni <- annot(rf(uni_path), FALSE)
+# region category of each primary union region (first rule that applies):
+#   C_L1_source_element_ESVEE_only : overlaps a known L1 source element, no PCAWG-consensus carrier and
+#                                    caller-rate Fisher P < 0.05
+#   B_fragile_like_late_RT          : late-replication filter (region_class fragile_like_late_replication)
+#   A_caller_consistent             : P < 0.05 in both single-caller strata (esvee and pcawg)
+#   D_weak_ESVEE_only               : everything else
+if (nrow(uni) && "source_consistency" %in% names(uni)) {
+  uni[, category := fifelse(as.logical(L1_source_overlap) & carriers_pcawg == 0 & caller_rate_fisher_p < 0.05,
+                     "C_L1_source_element_ESVEE_only",
+                     fifelse(region_class == "fragile_like_late_replication", "B_fragile_like_late_RT",
+                     fifelse(source_consistency %in% c("both_strata_q", "both_strata_p05"), "A_caller_consistent",
+                             "D_weak_ESVEE_only")))]
+  fwrite(uni[order(category, best_q)], "primary_union_final.tsv", sep = "\t")
+}
 fwrite(fam, "primary_regions_by_family_concordance.tsv", sep = "\t")
 fwrite(uni, "primary_regions_union_concordance.tsv", sep = "\t")
 summ <- rbindlist(lapply(dirs, function(d) fread(file.path(d, "model_summary.tsv"))))

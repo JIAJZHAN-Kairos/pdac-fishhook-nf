@@ -2,7 +2,8 @@
 """fishHook windows and covariates, identical to the October 2026 380-donor chrX run
 (Result/fishhook_380_chrX_20261028/prepare_inputs.py): 49-kb tiles widened by 500 bp per side
 (50-kb windows, 1-kb overlap), chr1-22 + chrX; eligible bases = Umap k100 >= 0.9 minus ENCODE blacklist
-ENCFF356LFX; tested windows: eligible fraction > 0.75 and GC defined; 10 covariates.
+ENCFF356LFX; tested windows: eligible fraction > 0.75 and GC defined; 10 covariates
+(+ window replication timing rt_z_window, added 2026-12-04).
 Also writes every junction end with its eligibility and the nearest hg38 RT bin (within 20 kb).
 Args: resource_dir events_hg38.tsv.gz rt_hg38.tsv.gz"""
 import csv
@@ -171,8 +172,29 @@ for chrom in CHROMS:
     gs, ge = np.maximum(0, mid - 2500000), np.minimum(size, mid + 2500000)
     this['gene_density_5Mb'] = (np.searchsorted(tss, ge) - np.searchsorted(tss, gs)) / ((ge - gs) / 1e6)
     this['include_model'] = (this.frac_eligible > 0.75) & this.gc_fraction.notna()
-    # nearest RT bin centre within 20 kb
     r = rt[rt.chrom.eq(chrom)].sort_values('pos')
+    # window replication timing: mean rt_z of the 10-kb RT bins whose (lifted) centre lies in the window;
+    # windows with no bin take the nearest bin centre within 100 kb, else the genome mean (0) and are counted
+    rp_all, rz_all = r.pos.to_numpy() - 1, r.rt_z.to_numpy()
+    rt_w = np.full(n, np.nan)
+    rt_src = np.full(n, 'none', dtype=object)
+    if len(rp_all):
+        csum = np.r_[0.0, np.cumsum(rz_all)]
+        lo, hi = np.searchsorted(rp_all, starts), np.searchsorted(rp_all, stops)
+        has = hi > lo
+        rt_w[has] = (csum[hi[has]] - csum[lo[has]]) / (hi[has] - lo[has])
+        rt_src[has] = 'bins'
+        mid_w = (starts + stops) // 2
+        k = np.clip(np.searchsorted(rp_all, mid_w), 0, len(rp_all) - 1)
+        km = np.clip(k - 1, 0, len(rp_all) - 1)
+        k = np.where(np.abs(rp_all[km] - mid_w) < np.abs(rp_all[k] - mid_w), km, k)
+        near = ~has & (np.abs(rp_all[k] - mid_w) <= 100000)
+        rt_w[near] = rz_all[k[near]]
+        rt_src[near] = 'nearest_100kb'
+    rt_src[np.isnan(rt_w)] = 'imputed_0'
+    this['rt_z_window'] = np.nan_to_num(rt_w, nan=0.0)
+    this['rt_source'] = rt_src
+    # nearest RT bin centre within 20 kb
     if len(r) and len(ix):
         rp, rz = r.pos.to_numpy() - 1, r.rt_z.to_numpy()
         j = np.clip(np.searchsorted(rp, positions), 1, len(rp) - 1) if len(rp) > 1 else np.zeros(len(positions), int)
@@ -185,7 +207,7 @@ for chrom in CHROMS:
     print(chrom, 'windows', n, 'included', int(this.include_model.sum()), 'ends', len(ix), flush=True)
 windows = pd.concat(all_windows, ignore_index=True)
 assert windows.window_id.is_unique
-covs = ['mappability_1Mb', 'gc_fraction', 'gene_density_5Mb'] + TRACKS
+covs = ['mappability_1Mb', 'gc_fraction', 'gene_density_5Mb'] + TRACKS + ['rt_z_window']
 assert np.isfinite(windows.loc[windows.include_model, covs]).all().all()
 windows['include_model'] = windows['include_model'].astype(int)
 ends['eligible'] = ends['eligible'].astype(int)
@@ -195,6 +217,8 @@ summary = dict(junctions=int(len(events)), ends=int(len(ends)),
                canonical_ends=int(ends.chrom.isin(CHROMS).sum()), eligible_ends=int(ends.eligible.sum()),
                ends_with_rt=int(ends.rt_z.notna().sum()),
                all_windows=int(len(windows)), tested_windows=int(windows.include_model.sum()), covariates=covs,
+               tested_windows_rt_source={k: int(v) for k, v in
+                                         windows.loc[windows.include_model.eq(1), 'rt_source'].value_counts().items()},
                eligible_filter='Umap k100 multi-read >=0.9 minus ENCFF356LFX; frac_eligible>0.75',
                chromosomes=CHROMS, coordinate_format='start0/end half-open; end pos 1-based')
 Path('preparation_summary.json').write_text(json.dumps(summary, indent=2) + '\n')

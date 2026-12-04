@@ -37,7 +37,7 @@ process INTEGRATE {
 workflow {
     INTEGRATE(
         file("${params.fh_run}/sets/results_primary/regions_by_family.tsv"),
-        file("${params.resources}/fishhook_v2_primary_union_regions_final.tsv"),
+        file("${params.fh_run}/combined/primary_union_final.tsv"),
         file("${params.fh_run}/events/events_hg38.tsv.gz"),
         file(params.sv_manifest),
         file("${params.annot_s3}/gencode.v41.annotation.gtf.gz"),

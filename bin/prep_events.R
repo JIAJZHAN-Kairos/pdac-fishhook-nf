@@ -7,8 +7,10 @@
 #           t2tINV -> INV, TRA.
 #   icgc  : ICGC release 28 structural_somatic_mutation (GRCh37), unique by (sample, sv_id).
 #           variant_type -> DEL / DUP / INV / TRA; "intrachromosomal rearrangement with non-inverted
-#           orientation" is typed by strands (+/- DEL, -/+ DUP) where given, otherwise UNK
-#           (UNK counts only toward ALL).
+#           orientation" is typed by the qSV orientation class in `annotation` (DEL/ITX -> DEL,
+#           DUP/INS/ITX -> DUP; in PACA-AU every deletion is DEL/ITX and every tandem duplication
+#           DUP/INS/ITX). The strand fields carry no orientation in release 28 (PACA-AU: all 1/1), so they
+#           are used only if annotation is missing; anything left is UNK (counts only toward ALL).
 # GRCh37 ends are lifted to hg38 one by one (exactly one hit); a junction is kept only if both ends lift
 # to canonical chromosomes. Exact duplicate junctions within a donor are dropped.
 # Args: manifest esvee_vcfs.tar pcawg.tgz icgc_dir hg19ToHg38.over.chain.gz recurrence_tol_bp recurrence_min_donors
@@ -76,7 +78,7 @@ ev_ic <- rbindlist(lapply(unique(ic$file), function(f) {
   k <- ic[file == f]
   x <- fread(cmd = paste("gzip -dc", shQuote(file.path(a[4], f))), sep = "\t",
              select = c("icgc_sample_id", "sv_id", "variant_type", "chr_from", "chr_from_bkpt", "chr_from_strand",
-                        "chr_to", "chr_to_bkpt", "chr_to_strand", "assembly_version"),
+                        "chr_to", "chr_to_bkpt", "chr_to_strand", "assembly_version", "annotation"),
              colClasses = list(character = c("chr_from", "chr_to", "chr_from_strand", "chr_to_strand")))
   x <- unique(x[icgc_sample_id %in% k$key], by = c("icgc_sample_id", "sv_id"))
   stopifnot(all(x$assembly_version == "GRCh37"))
@@ -86,6 +88,10 @@ ev_ic <- rbindlist(lapply(unique(ic$file), function(f) {
                       variant_type == "tandem duplication", "DUP",
                       variant_type %in% c("inversion", "fold-back inversion",
                                           "intrachromosomal rearrangement with inverted orientation"), "INV",
+                      variant_type == "intrachromosomal rearrangement with non-inverted orientation" &
+                        annotation %in% "DEL/ITX", "DEL",
+                      variant_type == "intrachromosomal rearrangement with non-inverted orientation" &
+                        annotation %in% "DUP/INS/ITX", "DUP",
                       variant_type == "intrachromosomal rearrangement with non-inverted orientation" &
                         s1 == "+" & s2 == "-", "DEL",
                       variant_type == "intrachromosomal rearrangement with non-inverted orientation" &

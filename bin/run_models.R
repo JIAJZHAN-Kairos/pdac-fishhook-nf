@@ -1,11 +1,13 @@
 #!/usr/bin/env Rscript
 # fishHook (mskilab c9c8587) negative-binomial models for one donor set, chr1-22 + chrX.
-# Same model as the October 2026 chrX run: 10 z-scored covariates + chrX indicator, offset = eligible
-# bases, five SV families (ALL/DEL/DUP/INV/TRA), donor-capped counts (primary) and uncapped breakpoint
+# Model as the October 2026 chrX run: 10 z-scored covariates + chrX indicator (plus replication timing,
+# below), offset = eligible bases, five SV families (ALL/DEL/DUP/INV/TRA), donor-capped counts (primary) and uncapped breakpoint
 # density (sensitivity); exact (unrandomised) NB upper-tail P; BH jointly across the five primary families.
 # Changes for the v2 cohort (2026-12-04, PCAWG Rheinbay 2020 rules):
 #   * significance: joint five-family q < q_cut (0.1)
-#   * regions: significant windows joined with their intervening sequence when < merge_gap (1 Mb) apart
+#   * replication timing (window mean ENCODE/UW Repli-seq z) is an 11th model covariate
+#   * regions: GenomicRanges::reduce(min.gapwidth = merge_gap); merge_gap = 1 joins only overlapping or
+#     abutting significant windows (the 50-kb windows overlap by 1 kb, so neighbours always join)
 #   * post-filters per region (annotation, not removal):
 #       late replication  : mean RT z of the region's eligible breakpoints < rt_late (-0.5) -> fragile-like
 #       rearrangement dispersion (RD) of partner ends on a linear genome axis (see region_stats);
@@ -63,7 +65,7 @@ for (family in families) {
   windows[[paste0("donors_", family)]] <- ndon
 }
 covs <- c("mappability_1Mb", "gc_fraction", "gene_density_5Mb", "cpg_fraction", "DNA_fraction", "SINE_fraction",
-          "LINE_fraction", "short_tandem_fraction", "long_tandem_fraction", "fragile_fraction", "is_chrX")
+          "LINE_fraction", "short_tandem_fraction", "long_tandem_fraction", "fragile_fraction", "rt_z_window", "is_chrX")
 stopifnot(nrow(windows) > 10000, all(is.finite(as.matrix(windows[, ..covs]))))
 cm <- vapply(windows[, ..covs], mean, 0); cs <- vapply(windows[, ..covs], sd, 0); stopifnot(all(cs > 0))
 z <- sweep(sweep(as.matrix(windows[, ..covs]), 2, cm, "-"), 2, cs, "/"); colnames(z) <- paste0("z_", covs)
@@ -211,7 +213,7 @@ for (family in families) {
 regions <- rbindlist(reg, fill = TRUE)
 fwrite(regions, file.path(out, "regions_by_family.tsv"), sep = "\t")
 
-# union across the five families (same 1-Mb rule), filters on ALL breakpoints
+# union across the five families (same merge rule), filters on ALL breakpoints
 sig_all <- rbindlist(lapply(families, function(f) results[[paste0("donor_capped.", f)]][q_across_five < q_cut,
              .(chrom, start0, end, sv_family, p_exact, q_across_five)]))
 if (nrow(sig_all)) {
