@@ -18,6 +18,11 @@
 # Sensitivities (each its own BH family): CN-adjusted RNA (voom E and weights, gene CN added), PurIST-adjusted
 #        voom refit, log2(CPM + 1) OLS, L1-source-excluded refit (junctions with an end within 1 kb of a known
 #        L1 source element dropped), within-batch estimates (>= 3 exposed, >= 10 controls).
+# Donor set (set=primary | all): primary = ESVEE + PCAWG consensus (manifest set primary); all = every donor.
+# Donors without purity (ICGC-only) enter neither the RNA nor the CN model, but their junctions are kept
+# (the candidate regions come from that set's fishHook run).
+# chrX genes: sex is added to every RNA and CN model (PURPLE sex call where available, otherwise
+# XIST vs chrY-gene expression).
 # Args: key=value (see the arg() calls).
 suppressPackageStartupMessages({ library(data.table); library(limma); library(edgeR); library(parallel) })
 a <- commandArgs(TRUE)
@@ -31,14 +36,16 @@ put <- function(k, v) { val[[k]] <<- as.character(v); message(k, ": ", paste(v, 
 gz <- function(f) paste("gzip -dc", shQuote(f))
 
 ## ---- donors, junctions, SV burden ---------------------------------------------------------------------------
-man <- unique(fread(arg("sv_manifest"))[set == "primary", .(donor, source)])  # PT1090/PT1094: two PCAWG aliquots, pooled
+dset <- arg("set"); stopifnot(dset %in% c("primary", "all"))
+keep_set <- if (dset == "primary") "primary" else c("primary", "sensitivity")
+man <- unique(fread(arg("sv_manifest"))[set %in% keep_set, .(donor, source)])  # PT1090/PT1094: two PCAWG aliquots, pooled
 stopifnot(!anyDuplicated(man$donor))
-ev <- fread(cmd = gz(arg("events")))[set == "primary" & donor %in% man$donor]
+ev <- fread(cmd = gz(arg("events")))[set %in% keep_set & donor %in% man$donor]
 ev[, jid := .I]
 bur <- ev[, .N, by = donor]
 man[, sv_burden := bur$N[match(donor, bur$donor)]]
 man[is.na(sv_burden), sv_burden := 0L]
-put("primary_donors", nrow(man)); put("primary_junctions", nrow(ev))
+put("donor_set", dset); put("set_donors", nrow(man)); put("set_junctions", nrow(ev))
 
 ## ---- purity / ploidy -----------------------------------------------------------------------------------------
 cdir <- arg("cov_dir")
@@ -48,11 +55,12 @@ man <- merge(man, cm[, .(donor = patient, cn_type, cn_key)], by = "donor", all.x
 man[is.na(cn_type), cn_type := "none"]
 pur <- rbindlist(lapply(man[cn_type == "purple", cn_key], function(s) {
   p <- fread(file.path(cdir, "purple_purity", paste0(s, ".purple.purity.tsv")))
-  data.table(cn_key = s, purity = p$purity[1], ploidy = p$ploidy[1])
+  sx <- if ("gender" %in% names(p)) p$gender[1] else if ("sex" %in% names(p)) p$sex[1] else NA_character_
+  data.table(cn_key = s, purity = p$purity[1], ploidy = p$ploidy[1], sex_purple = sx)
 }))
 pp <- fread(cmd = gz(file.path(cdir, "pcawg/consensus.20170217.purity.ploidy.txt.gz")))
 pp <- pp[samplename %in% man[cn_type == "pcawg", cn_key], .(cn_key = samplename, purity, ploidy)]
-pur <- rbind(pur, pp)
+pur <- rbind(pur, pp, fill = TRUE)
 stopifnot(!anyDuplicated(pur$cn_key))
 man <- merge(man, pur, by = "cn_key", all.x = TRUE)
 man[, lb := log1p(sv_burden)]
@@ -155,6 +163,14 @@ stopifnot(!anyDuplicated(rownames(mat)))
 rm(cnt); invisible(gc())
 s <- merge(ss[, .(donor = patient, col, batch, tissue)], man, by = "donor")
 s <- s[match(ss$col, col)]
+# RNA sex: female if XIST log2 CPM exceeds the mean of the chrY genes present
+ygenes <- intersect(c("RPS4Y1", "DDX3Y", "KDM5D", "UTY", "EIF1AY"), rownames(mat))
+stopifnot("XIST" %in% rownames(mat), length(ygenes) >= 3)
+lc_all <- log2(t(t(mat[c("XIST", ygenes), s$col, drop = FALSE]) / colSums(mat[, s$col, drop = FALSE])) * 1e6 + 1)
+s[, sex_rna := ifelse(lc_all["XIST", ] > colMeans(lc_all[ygenes, , drop = FALSE]), "female", "male")]
+s[, sex_purple_std := fifelse(is.na(sex_purple), NA_character_, fifelse(grepl("^FEMALE", toupper(sex_purple)), "female", "male"))]
+put("sex_purple_vs_rna_agree", s[!is.na(sex_purple_std), sprintf("%d/%d", sum(sex_purple_std == sex_rna), .N)])
+s[, sex := fifelse(!is.na(sex_purple_std), sex_purple_std, sex_rna)]
 
 e <- new.env(); load(arg("purist_rdata"), envir = e); source(arg("purist_fun"))
 clf <- e$classifs[[1]]
@@ -164,7 +180,7 @@ pu <- apply_classifier(mat[pg, s$col, drop = FALSE], clf)
 s[, `:=`(purist_prob_basal = as.numeric(pu$Pred_prob_basal), purist = ifelse(pu$Pred_prob_basal > 0.5, "basal", "classical"))]
 s[, in_rna_model := is.finite(purity)]
 sm <- s[in_rna_model == TRUE]
-put("rna_donors_primary", nrow(s)); put("rna_donors_model", nrow(sm))
+put("rna_donors_set", nrow(s)); put("rna_donors_model", nrow(sm))
 put("rna_batches_model", paste(sm[, .N, by = batch][, paste0(batch, "=", N)], collapse = ","))
 put("purist_basal_model", sum(sm$purist == "basal"))
 
@@ -173,7 +189,8 @@ keep <- filterByExpr(y, group = sm$batch)
 y <- y[keep, , keep.lib.sizes = FALSE]
 y <- calcNormFactors(y)
 put("expressed_genes", nrow(y))
-md <- data.frame(batch = factor(sm$batch), purity = sm$purity, lb = sm$lb, basal = factor(sm$purist, c("classical", "basal")))
+md <- data.frame(batch = factor(sm$batch), purity = sm$purity, lb = sm$lb, basal = factor(sm$purist, c("classical", "basal")),
+                 sex = factor(sm$sex, c("female", "male")))
 crow <- which(rownames(y) %in% csym)
 lcpm <- log2(cpm(y)[crow, , drop = FALSE] + 1)
 
@@ -194,9 +211,12 @@ ct[, `:=`(rna_measured = symbol %in% rownames(mat), rna_expressed = symbol %in% 
 ct[, n_exp_wgs := mapply(function(g, f) length(getd(exp_all, g, f)), gene_id, family)]
 ct[, n_exp_wgs_noL1 := mapply(function(g, f) length(getd(exp_nol1, g, f)), gene_id, family)]
 xv <- function(g, f, tab) sm$donor %in% getd(tab, g, f)
-ct[, key := mapply(function(g, f) paste(which(xv(g, f, exp_all)), collapse = ","), gene_id, family)]
-ct[, key_l1 := mapply(function(g, f) paste(which(xv(g, f, exp_nol1)), collapse = ","), gene_id, family)]
-cnt_key <- function(k) ifelse(nzchar(k), lengths(strsplit(k, ",")), 0L)
+# fit keys: exposed RNA sample indices, prefixed "X|" for chrX genes (sex added to the design)
+ct[, key := paste0(fifelse(chrom == "chrX", "X|", ""), mapply(function(g, f) paste(which(xv(g, f, exp_all)), collapse = ","), gene_id, family))]
+ct[, key_l1 := paste0(fifelse(chrom == "chrX", "X|", ""), mapply(function(g, f) paste(which(xv(g, f, exp_nol1)), collapse = ","), gene_id, family))]
+idx_of <- function(k) { k <- sub("^X\\|", "", k); if (nzchar(k)) as.integer(strsplit(k, ",")[[1]]) else integer() }
+is_xk <- function(k) startsWith(k, "X|")
+cnt_key <- function(k) vapply(k, function(z) length(idx_of(z)), 0L, USE.NAMES = FALSE)
 ct[, `:=`(n_exp_rna = cnt_key(key), n_exp_rna_noL1 = cnt_key(key_l1))]
 ct[, n_ctl_rna := nrow(sm) - n_exp_rna]
 ct[, rna_testable := rna_expressed & n_exp_rna >= P$min_exp & n_ctl_rna >= P$min_ctl]
@@ -205,7 +225,8 @@ put("rna_testable_contrasts", sum(ct$rna_testable))
 
 run_fits <- function(keys, extra) {
   keys <- unique(keys)
-  r <- mclapply(keys, function(k) fit_voom(seq_len(nrow(sm)) %in% as.integer(strsplit(k, ",")[[1]]), extra),
+  r <- mclapply(keys, function(k) fit_voom(seq_len(nrow(sm)) %in% idx_of(k),
+                                           paste(c(if (is_xk(k)) "sex", if (nzchar(extra)) extra), collapse = " + ")),
                 mc.cores = cores, mc.preschedule = FALSE)
   setNames(r, keys)
 }
@@ -216,12 +237,19 @@ FL <- c(FL, F0[setdiff(names(F0), names(FL))])
 put("voom_fits", length(F0) + length(FP) + length(FL))
 stopifnot(!any(vapply(F0, inherits, TRUE, "try-error")), !any(vapply(FP, inherits, TRUE, "try-error")))
 
+# donor sex for the CN model of chrX genes: PURPLE call, else RNA call; PCAWG donors without RNA stay NA
+sexd <- merge(man[, .(donor)], s[, .(donor, sex_rna)], by = "donor", all.x = TRUE)
+sexd <- merge(sexd, pur[, .(cn_key, sex_purple)][man[, .(donor, cn_key)], on = "cn_key"][, .(donor, sex_purple)], by = "donor", all.x = TRUE)
+sexd[, sex := fifelse(!is.na(sex_purple), fifelse(grepl("^FEMALE", toupper(sex_purple)), "female", "male"), sex_rna)]
+sexd <- sexd[, .(donor, sex)]
+put("donors_with_sex", sum(!is.na(sexd$sex)))
 cf <- function(m, term = "x") { co <- summary(m)$coefficients; if (term %in% rownames(co)) co[term, c(1, 4)] else c(NA_real_, NA_real_) }
 res <- vector("list", nrow(ct))
 for (i in seq_len(nrow(ct))) {
   r <- ct[i]; o <- list()
   if (r$rna_testable) {
-    f <- F0[[r$key]]; sym <- r$symbol; xi <- as.integer(seq_len(nrow(sm)) %in% as.integer(strsplit(r$key, ",")[[1]]))
+    f <- F0[[r$key]]; sym <- r$symbol; xi <- as.integer(seq_len(nrow(sm)) %in% idx_of(r$key))
+    sx <- if (r$chrom == "chrX") " + sex" else ""
     if (!is.null(f)) {
       o$rna_logFC <- f$logFC[sym]; o$rna_t <- f$t[sym]; o$rna_p <- f$p[sym]
       ev_ <- f$E[sym, ]; w <- f$W[sym, ]
@@ -231,18 +259,18 @@ for (i in seq_len(nrow(ct))) {
       ok <- is.finite(lc)
       if (sum(xi[ok]) >= P$min_exp && sum(1 - xi[ok]) >= P$min_ctl) {
         d <- data.frame(md[ok, ], x = xi[ok], lc = lc[ok], e = ev_[ok])
-        z <- cf(lm(e ~ batch + purity + lb + lc + x, data = d, weights = w[ok])); o$cnadj_est <- z[1]; o$cnadj_p <- z[2]
+        z <- cf(lm(as.formula(paste("e ~ batch + purity + lb + lc", sx, "+ x")), data = d, weights = w[ok])); o$cnadj_est <- z[1]; o$cnadj_p <- z[2]
       }
       # log2(CPM + 1) OLS
       d <- data.frame(md, x = xi, e = lcpm[sym, ])
-      z <- cf(lm(e ~ batch + purity + lb + x, data = d)); o$lcpm_est <- z[1]; o$lcpm_p <- z[2]
+      z <- cf(lm(as.formula(paste("e ~ batch + purity + lb", sx, "+ x")), data = d)); o$lcpm_est <- z[1]; o$lcpm_p <- z[2]
       # within-batch
       wb <- character(); nrep <- 0L
       for (b in levels(md$batch)) {
         idx <- md$batch == b
         if (sum(xi[idx]) >= P$min_exp_batch && sum(1 - xi[idx]) >= P$min_ctl) {
           d <- data.frame(md[idx, ], x = xi[idx], e = ev_[idx])
-          z <- cf(lm(e ~ purity + lb + x, data = d, weights = w[idx]))
+          z <- cf(lm(as.formula(paste("e ~ purity + lb", if (nzchar(sx) && length(unique(d$sex)) > 1) sx else "", "+ x")), data = d, weights = w[idx]))
           wb <- c(wb, sprintf("%s:%d/%d:%.3f:%.2g", b, sum(xi[idx]), sum(idx), z[1], z[2]))
           if (is.finite(z[2]) && z[2] < 0.05 && sign(z[1]) == sign(o$rna_logFC)) nrep <- nrep + 1L
         }
@@ -259,6 +287,7 @@ for (i in seq_len(nrow(ct))) {
   # CN model on all primary WGS donors with CN
   dn <- getd(exp_all, r$gene_id, r$family)
   g <- merge(man[is.finite(purity), .(donor, source, purity, lb)], gcn[symbol == r$symbol, .(donor, lcn, homdel)], by = "donor")
+  if (r$chrom == "chrX") { g <- merge(g, sexd, by = "donor"); g <- g[!is.na(sex)] }
   g[, x := as.integer(donor %in% dn)]
   o$cn_n <- nrow(g); o$cn_n_exp <- sum(g$x)
   o$homdel_frac_exp <- if (sum(g$x)) mean(g$homdel[g$x == 1]) else NA_real_
@@ -266,7 +295,7 @@ for (i in seq_len(nrow(ct))) {
   o$lcn_mean_exp <- if (sum(g$x)) mean(g$lcn[g$x == 1]) else NA_real_
   o$lcn_mean_ctl <- mean(g$lcn[g$x == 0])
   if (sum(g$x) >= P$min_exp && sum(1 - g$x) >= P$min_ctl) {
-    z <- cf(lm(lcn ~ x + factor(source) + purity + lb, data = g)); o$cn_est <- z[1]; o$cn_p <- z[2]
+    z <- cf(lm(as.formula(paste("lcn ~ x + factor(source) + purity + lb", if (r$chrom == "chrX") "+ factor(sex)" else "")), data = g)); o$cn_est <- z[1]; o$cn_p <- z[2]
   }
   res[[i]] <- as.data.table(lapply(o, function(v) unname(v)))
 }
@@ -332,7 +361,7 @@ for (u_ in unique(sig$union_id)) {
 out(rbindlist(co), "coexposure_within_region.tsv")
 
 ## ---- per-sample tables ----------------------------------------------------------------------------------------
-man2 <- merge(man, s[, .(donor, rna_col = col, rna_batch = batch, rna_tissue = tissue, purist, purist_prob_basal, in_rna_model)],
+man2 <- merge(man, s[, .(donor, rna_col = col, rna_batch = batch, rna_tissue = tissue, purist, purist_prob_basal, sex_rna, in_rna_model)],
               by = "donor", all.x = TRUE)
 man2[is.na(in_rna_model), in_rna_model := FALSE]
 out(man2, "sample_manifest.tsv")
@@ -340,7 +369,7 @@ top <- best[tier_rank <= 3]
 # expression values for the plotted genes: voom E from the main fit of each gene's best contrast
 expr_long <- rbindlist(lapply(seq_len(nrow(top)), function(i) {
   r <- top[i]; dn <- getd(exp_all, r$gene_id, r$family)
-  k <- paste(which(sm$donor %in% dn), collapse = ","); f <- F0[[k]]
+  k <- paste0(if (r$chrom == "chrX") "X|" else "", paste(which(sm$donor %in% dn), collapse = ",")); f <- F0[[k]]
   if (is.null(f)) return(NULL)
   data.table(symbol = r$symbol, family = r$family, tier = r$tier, donor = sm$donor, batch = sm$batch,
              exposed = sm$donor %in% dn, logCPM_voom = f$E[r$symbol, ])

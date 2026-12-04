@@ -156,7 +156,7 @@ process COMBINE {
     path '*.tsv'
     script:
     """
-    combine_sets.R ${params.primary_set} ${params.q_cut} ${dirs}
+    combine_sets.R ${params.main_sets} ${params.q_cut} ${dirs}
     """
 }
 

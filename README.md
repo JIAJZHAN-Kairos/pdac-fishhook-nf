@@ -44,10 +44,11 @@ bedpe tgz, ICGC release 28 structural_somatic_mutation files), `--resources` (hg
 
 ## Donor sets (`--sets`)
 `primary` (manifest set = primary), `all` (all donors), `esvee`, `pcawg` (single-caller strata);
-`COMBINE` reports for each primary region whether it is also found in each other set, and assigns each primary
-union region a category (`combined/primary_union_final.tsv`): C L1-source element ESVEE-only, B late-replication
-fragile-like, A caller-consistent (P < 0.05 in both single-caller strata), D other.
+`COMBINE` reports, for each region of the main sets (`--main_sets`, default `all,primary`; `all` is the main
+discovery set), whether it is also found in each other set, and assigns each union region a category
+(`combined/<set>_union_final.tsv`): C L1-source element ESVEE-only, B late-replication fragile-like,
+A caller-consistent (P < 0.05 in both single-caller strata esvee and pcawg), D weak / single stratum.
 
 ## CN / RNA integration (`integrate.nf`)
-Gene x SV-family exposures for protein-coding genes in the primary family regions, gene CN model, limma-voom
+Gene x SV-family exposures for protein-coding genes in the family regions of `--int_set` (default `all`), gene CN model, limma-voom
 RNA model with sensitivities and evidence tiers (`bin/integrate_cn_rna.R`).
