@@ -72,12 +72,11 @@ process SVCLONE {
     maxRetries 1
     publishDir "${params.outdir}/per_tumour", mode: 'copy'
     input:
-    path d, stageAs: 'in/*'
+    tuple val(s), path(d, stageAs: 'in/*')
     path cfg
     output:
-    path "${d.name}", emit: res
+    path "${s}", emit: res
     script:
-    s = d.name
     """
     cp -rL in/${s} ${s}
     cd ${s}
@@ -111,6 +110,6 @@ process COMBINE {
 workflow {
     PREP(file(params.sv_manifest), file("${params.sv_dir}/esvee_vcfs.tar"), file(params.purple_tar),
          file("${params.fh_run}/events/events_hg38.tsv.gz"))
-    SVCLONE(PREP.out.dirs.flatten(), file("${projectDir}/assets/svclone_config.ini"))
+    SVCLONE(PREP.out.dirs.flatten().map { tuple(it.name, it) }, file("${projectDir}/assets/svclone_config.ini"))
     COMBINE(PREP.out.man, SVCLONE.out.res.collect())
 }
