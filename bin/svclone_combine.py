@@ -8,6 +8,9 @@ _subclonal_structure.txt (SVs post-assigned to the SNV model). Any of them may b
 
 CCF of an SV = average_proportion / purity (mean of the two breakends). Cluster CCF = proportion / purity.
 Clonal call (per model) = the SV's assigned cluster has CCF >= --clonal_ccf (default 0.9).
+Tumour QC (qc_ok): PURPLE status NORMAL (not the SOMATIC fallback fit), SNV model present with top cluster CCF >= 0.9
+(a lower top cluster means the purity fit is off), and cluster/postassign exited 0. Analyses should use qc_ok tumours.
+classification = the true SV class (DEL/DUP/INV/INTRX); SVclone itself was given INV as INTRX (CN side, see prep).
 
 Usage: svclone_combine.py <manifest.tsv: donor source key> <dir1> [<dir2> ...] [--clonal_ccf 0.9]
 Writes: svclone_sv_ccf.tsv (one row per filtered SV), svclone_tumour_summary.tsv, svclone_clusters.tsv
@@ -37,7 +40,11 @@ for d in args[1:]:
     pur = float(a.get("purity", "nan"))
     row = dict(sample=s, donor=k2d.get(s), source=k2s.get(s), purity=pur, ploidy=a.get("ploidy"),
                gender=a.get("gender"), sv_junctions=a.get("sv_junctions"), pass_snvs=a.get("pass_snvs"),
-               snvs_used=a.get("snvs_used"))
+               snvs_used=a.get("snvs_used"), purple_status=a.get("purple_status"),
+               support_scale=a.get("support_scale"), sv_offset=a.get("sv_offset"))
+    rc = rd(f"{d}/{s}_step_rc.tsv")
+    rc = dict(zip(rc["item"], rc["value"].astype(str))) if rc is not None else {}
+    row["cluster_rc"], row["postassign_rc"] = rc.get("cluster_rc"), rc.get("postassign_rc")
     f = rd(f"{d}/out/{s}_filtered_svs.tsv")
     row["svs_after_filter"] = 0 if f is None else len(f)
     snv_ss = rd(f"{d}/out/ccube_out/snvs/{s}_subclonal_structure.txt")
@@ -73,11 +80,15 @@ for d in args[1:]:
     if f is not None and len(f):
         f.insert(0, "source", row["source"]); f.insert(0, "donor", row["donor"]); f.insert(0, "sample", s)
         f["purity"] = pur
+        if "sv_class" in f.columns:
+            f = f.rename(columns={"classification": "svclone_class"}).rename(columns={"sv_class": "classification"})
         svs.append(f)
+    row["qc_ok"] = bool(row.get("purple_status") == "NORMAL" and row.get("snv_top_ccf", 0) >= cut
+                        and row.get("cluster_rc") == "0" and row.get("postassign_rc") == "0")
     tum.append(row)
 
-keep = ["sample", "donor", "source", "purity", "ID", "esvee_id"] + key + ["classification", "support", "norm1", "norm2",
-        "gtype1", "gtype2", "adjusted_vaf1", "adjusted_vaf2",
+keep = ["sample", "donor", "source", "purity", "ID", "esvee_id"] + key + ["classification", "svclone_class", "support", "vf1", "vf2",
+        "norm1", "norm2", "gtype1", "gtype2", "cn1_raw", "cn2_raw", "cn_dev", "adjusted_vaf1", "adjusted_vaf2",
         "sv_only_ccf", "sv_only_cluster", "sv_only_cluster_ccf", "sv_only_clonal",
         "post_snv_ccf", "post_snv_cluster", "post_snv_cluster_ccf", "post_snv_clonal"]
 out = pd.concat(svs, ignore_index=True) if svs else pd.DataFrame(columns=keep)
@@ -88,5 +99,5 @@ out[keep].to_csv("svclone_sv_ccf.tsv", sep="\t", index=False)
 pd.DataFrame(tum).to_csv("svclone_tumour_summary.tsv", sep="\t", index=False)
 pd.DataFrame(clus).to_csv("svclone_clusters.tsv", sep="\t", index=False)
 t = pd.DataFrame(tum)
-print("tumours", len(t), "with SV-only result", int(t.get("sv_only_ok", pd.Series(dtype=bool)).sum()),
+print("qc_ok", int(t.qc_ok.sum()) if "qc_ok" in t else 0, "tumours", len(t), "with SV-only result", int(t.get("sv_only_ok", pd.Series(dtype=bool)).sum()),
       "with post-assign result", int(t.get("post_snv_ok", pd.Series(dtype=bool)).sum()), "SVs", len(out))

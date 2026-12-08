@@ -5,6 +5,8 @@ nextflow.enable.dsl = 2
  * PREP     : per tumour, SVclone count-step table built from ESVEE breakend read counts (VF, REF, REFPAIR),
  *            PURPLE segment CN (rounded allele CN), purity/ploidy/sex, PURPLE PASS SNVs (<= max_snvs)
  *            (bin/svclone_prep.py). SV set = fishHook event table (same junctions as the hotspot analysis).
+ *            2026-12-09: sv_offset 10 bp (was SVclone's 100 kb default), INV passed as INTRX so the CN side follows
+ *            the breakend direction, support scaled by a constant 1.10 (ESVEE VF undercount), step exit codes kept.
  * SVCLONE  : svclone filter -> cluster (SV-only and SNV models) -> postassign (SVs onto the SNV model).
  * COMBINE  : cohort tables (bin/svclone_combine.py).
  */
@@ -14,6 +16,8 @@ params.purple_tar    = null      // tar with cnv_somatic/, purple_purity/, purpl
 params.svc_samples   = ''        // optional comma-separated ESVEE keys (pilot); empty = all ESVEE tumours
 params.max_snvs      = 5000
 params.clonal_ccf    = 0.9
+params.support_scale = 1.10      // ESVEE VF -> junction support; clonal-mode CCF of copy-neutral SVs was ~0.90 at 1.0
+params.sv_offset     = 10        // bp; also written into the SVclone config
 
 process PREP {
     container params.svc_container
@@ -58,7 +62,8 @@ EOF
         mkdir -p prep/\$key
         ( cd prep/\$key && svclone_prep.py \$key ../../\$file ../../cnv_somatic/\$key.purple.cnv.somatic.tsv \\
             ../../purple_purity/\$key.purple.purity.tsv ../../purple_somatic_vcf/\$key.purple.somatic.vcf.gz \\
-            --max_snvs ${params.max_snvs} --keep ../../keep_\$key.txt > prep.log 2>&1 )
+            --max_snvs ${params.max_snvs} --keep ../../keep_\$key.txt \\
+            --support_scale ${params.support_scale} --sv_offset ${params.sv_offset} > prep.log 2>&1 )
         tail -n +2 prep/\$key/\${key}_prep_audit.tsv >> prep_audit.tsv
     done
     """
@@ -81,14 +86,19 @@ process SVCLONE {
     cp -rL in/${s} ${s}
     cd ${s}
     sex=\$(cat ${s}_sex.txt)
+    sed 's/^sv_offset:.*/sv_offset: ${params.sv_offset}/' ../${cfg} > run_config.ini
     svclone filter -s ${s} -i ${s}_svinfo.txt -c ${s}_cnv.txt -p ${s}_purity_ploidy.txt --params ${s}_read_params.txt \\
-        --snvs ${s}_snvs.vcf --snv_format mutect -o out --config ../${cfg} 2>&1 | tee filter.log >&2
+        --snvs ${s}_snvs.vcf --snv_format mutect -o out --config run_config.ini 2>&1 | tee filter.log >&2
     test \${PIPESTATUS[0]} -eq 0
-    svclone cluster -s ${s} -o out --config ../${cfg} --\$sex 2>&1 | tee cluster.log >&2 || true
+    svclone cluster -s ${s} -o out --config run_config.ini --\$sex 2>&1 | tee cluster.log >&2
+    cl_rc=\${PIPESTATUS[0]}
+    pa_rc=NA
     if [ -f out/ccube_out/${s}_ccube_sv_results.RData ] && [ -f out/ccube_out/snvs/${s}_ccube_snv_results.RData ]; then
         svclone postassign -s ${s} --svs out/ccube_out/${s}_ccube_sv_results.RData \\
-            --snvs out/ccube_out/snvs/${s}_ccube_snv_results.RData -o post 2>&1 | tee postassign.log >&2 || true
+            --snvs out/ccube_out/snvs/${s}_ccube_snv_results.RData -o post 2>&1 | tee postassign.log >&2
+        pa_rc=\${PIPESTATUS[0]}
     fi
+    echo -e "sample\\titem\\tvalue\\n${s}\\tcluster_rc\\t\$cl_rc\\n${s}\\tpostassign_rc\\t\$pa_rc" > ${s}_step_rc.tsv
     rm -f ${s}_snvs.vcf
     """
 }
