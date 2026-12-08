@@ -82,11 +82,12 @@ process SVCLONE {
     cd ${s}
     sex=\$(cat ${s}_sex.txt)
     svclone filter -s ${s} -i ${s}_svinfo.txt -c ${s}_cnv.txt -p ${s}_purity_ploidy.txt --params ${s}_read_params.txt \\
-        --snvs ${s}_snvs.vcf --snv_format mutect -o out -cgf ../${cfg} > filter.log 2>&1
-    svclone cluster -s ${s} -o out -cgf ../${cfg} --\$sex > cluster.log 2>&1 || true
+        --snvs ${s}_snvs.vcf --snv_format mutect -o out -cgf ../${cfg} 2>&1 | tee filter.log >&2
+    test \${PIPESTATUS[0]} -eq 0
+    svclone cluster -s ${s} -o out -cgf ../${cfg} --\$sex 2>&1 | tee cluster.log >&2 || true
     if [ -f out/ccube_out/${s}_ccube_sv_results.RData ] && [ -f out/ccube_out/snvs/${s}_ccube_snv_results.RData ]; then
         svclone postassign -s ${s} --svs out/ccube_out/${s}_ccube_sv_results.RData \\
-            --snvs out/ccube_out/snvs/${s}_ccube_snv_results.RData -o post -cgf ../${cfg} > postassign.log 2>&1 || true
+            --snvs out/ccube_out/snvs/${s}_ccube_snv_results.RData -o post -cgf ../${cfg} 2>&1 | tee postassign.log >&2 || true
     fi
     rm -f ${s}_snvs.vcf
     """
